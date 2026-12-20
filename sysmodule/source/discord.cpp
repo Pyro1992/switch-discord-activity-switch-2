@@ -517,7 +517,7 @@ bool discordCreateHeadlessSession(u64 titleId, std::string titleName, u64 startR
     if (opts.state) {
         stateStr = opts.state;
     } else {
-        stateStr = kind == Icon_Homebrew && opts.homebrewTag ? "on Nintendo Switch (homebrew)" : "on Nintendo Switch";
+        stateStr = kind == Icon_Homebrew && opts.homebrewTag ? "on " CONSOLE_NAME " (homebrew)" : "on " CONSOLE_NAME;
         stateStr += opts.extra;
     }
     const char* state = stateStr.c_str();

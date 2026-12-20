@@ -13,9 +13,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(__SWITCH2__)
 #include <SDL.h>
 #include <SDL_image.h>
 #include <SDL_ttf.h>
+#endif
 
 #ifdef __SWITCH__
 #include <switch.h>
@@ -131,12 +133,116 @@ static const char *const help_texts[Item_Count][2] = {
     [Item_Lang]      = { "English / 日本語", "English / 日本語" },
 };
 
+
+#if defined(__SWITCH2__)
+// Switch 2 (Pyro1992's port): the second language is German, not Japanese (the console UI has no Japanese glyphs,
+// and no umlauts either: ae / oe / ue). Lang_Ja stands for German here; the settings file's language=1 too.
+static const char *const strings_de[T_Count] = {
+    [T_Title]        = "Switch Discord Activity",
+    [T_Subtitle]     = "Discord-Status fuer deine Switch",
+    [T_Discord]      = "DISCORD",
+    [T_Module]       = "MODUL",
+    [T_Now]          = "JETZT",
+    [T_LoggedInAs]   = "angemeldet als %s",
+    [T_NotLoggedIn]  = "nicht angemeldet - \"Mit Discord anmelden\" waehlen",
+    [T_Running]      = "laeuft",
+    [T_NotRunning]   = "laeuft nicht - siehe Diagnose",
+    [T_TurnedOff]    = "aus - auf Discord wird nichts angezeigt",
+    [T_Live]         = "Live: %s",
+    [T_Master]       = "Discord-Status",
+    [T_On]           = "AN",
+    [T_Off]          = "AUS",
+    [T_MasterOnDesc] = "An  -  wird in deinem Discord-Profil angezeigt",
+    [T_MasterOffDesc]= "Aus  -  nichts wird angezeigt",
+    [T_WhatToShow]   = "WAS ANGEZEIGT WIRD",
+    [T_AccountTools] = "KONTO & WERKZEUGE",
+    [T_Login]        = "Mit Discord anmelden",
+    [T_Logout]       = "Abmelden (%s)",
+    [T_Test]         = "Verbindung testen",
+    [T_Icons]        = "Icons vorbereiten",
+    [T_Diag]         = "Diagnose & Log",
+    [T_Lang]         = "Sprache: Deutsch",
+    [T_Update]       = "Nach Updates suchen",
+    [T_UpdateTo]     = "Auf %s aktualisieren",
+    [T_UpdateTitle]  = "Update",
+    [T_UpdateAvail]  = "Update %s verfuegbar",
+    [T_FooterMenu]   = "[Hoch/Runter] waehlen   [A] umschalten / oeffnen   [-] Status an/aus   [+] beenden",
+    [T_FooterBack]   = "[B] zurueck",
+    [T_FooterDiag]   = "[B] zurueck   [Y] Modul starten",
+    [T_FooterWorking]= "arbeitet...   [B] abbrechen",
+    [T_LoginTitle]   = "Mit Discord anmelden",
+    [T_LoginStep1]   = "1. QR-Code mit dem Handy scannen",
+    [T_LoginStep1b]  = "(Handy im selben WLAN wie die Switch)",
+    [T_LoginOr]      = "oder diese Adresse in einem Browser oeffnen:",
+    [T_LoginStep2]   = "2. In Discord auf \"Autorisieren\" tippen",
+    [T_LoginStep3]   = "3. Fertig - dieser Bildschirm geht von selbst weiter.",
+    [T_FooterLogin]  = "[B] abbrechen",
+    [T_TestTitle]    = "Discord-Test",
+    [T_IconsTitle]   = "Icons werden vorbereitet",
+    [T_IconsAskNew]  = "[A]  Nur neue Titel",
+    [T_IconsAskNewDesc] = "     Seit dem letzten Mal installierte Titel und Icons, deren Link nicht mehr geht.",
+    [T_IconsAskScratch] = "[Y]  Von vorn",
+    [T_IconsAskScratchDesc] = "     Vergisst alle gespeicherten Icons und bereitet alle Titel neu vor (ein paar Minuten).",
+    [T_FooterIconsAsk] = "[A] nur neue Titel   [Y] von vorn   [B] zurueck",
+    [T_DiagTitle]    = "Diagnose",
+    [T_NotShowing]   = "Nicht sichtbar? Discord > Einstellungen > Aktivitaets-Privatsphaere > Aktivitaet teilen.",
+    [T_MsgSaved]     = "Gespeichert - Discord aktualisiert sich in ein paar Sekunden.",
+    [T_MsgOn]        = "Discord-Status ist AN.",
+    [T_MsgOff]       = "Discord-Status ist AUS - er verschwindet in ein paar Sekunden.",
+    [T_MsgLoggedOut] = "Abgemeldet.",
+    [T_MsgNoWifi]    = "Nicht mit dem WLAN verbunden - verbinden und nochmal versuchen.",
+    [T_MsgLoginOk]   = "Angemeldet als %s. Starte ein Spiel - es erscheint in ein paar Sekunden.",
+    [T_MsgLoginFail] = "Anmeldung fehlgeschlagen - nochmal versuchen.",
+    [T_MsgFinishing] = "Erhalten, Anmeldung wird abgeschlossen...",
+};
+
+static const char *const help_de[Item_Count] = {
+    [Item_Master]    = "Schaltet den ganzen Discord-Status an oder aus.",
+    [Set_Paused]     = "Spiel offen, aber du bist im HOME-Menue, eShop...: als pausiert zeigen (aus: ausblenden).",
+    [Set_Screens]    = "Kein Spiel offen: HOME-Menue, eShop, Album... zeigen (aus: nichts zeigen).",
+    [Set_Timer]      = "Zeigt, wie lange du schon spielst.",
+    [Set_Icon]       = "Zeigt das Icon des Spiels.",
+    [Set_GameName]   = "Aus: nur \"Spielt ein Spiel\" - niemand sieht, welches.",
+    [Set_Dock]       = "Haengt \"TV\" oder \"Handheld\" an.",
+    [Set_Playtime]   = "Haengt die Gesamtspielzeit an, z. B. \"152 h insgesamt\".",
+    [Set_PausedTime] = "Zeigt beim Status \"pausiert\" die bisher gespielte Zeit.",
+    [Set_Button]     = "Ein Button unter dem Status, der die eShop-Seite des Spiels oeffnet.",
+    [Set_HbTag]      = "Schreibt \"(homebrew)\" hinter Forwarder und andere Titel, die nicht im eShop sind.",
+    [Set_BatterySaver] = "Modul im Standby komplett still (Status geloescht); prueft im Akkubetrieb seltener.",
+    [Item_Login]     = "Einmal mit dem Handy anmelden - danach laeuft es von selbst.",
+    [Item_Test]      = "Schickt einen Test-Status an Discord und zeigt jeden Schritt.",
+    [Item_Icons]     = "Icons fuer Discord: nur neue Titel, oder alles von vorn.",
+    [Item_Diag]      = "Versionen, Modulstatus, Log - schick ein Foto, wenn etwas nicht stimmt.",
+    [Item_Update]    = "Auf der Switch 2 gibt es keine Updates ueber die App.",
+    [Item_Lang]      = "English / Deutsch",
+};
+
+static const char *const settings_de[Set_Count] = {
+    "Discord-Status", "Pausiert im Hintergrund", "HOME / eShop / Album", "Gespielte Zeit", "Spiel-Icon",
+    "Spielname", "TV / Handheld", "Gesamte Spielzeit", "Zeit waehrend Pause", "eShop-Button",
+    "\"(homebrew)\"-Hinweis", "Akku sparen",
+};
+#endif
+
 void ui_set_lang(Lang lang) { g_lang = lang; }
 Lang ui_lang(void) { return g_lang; }
+#if defined(__SWITCH2__)
+const char *tr(TextId id) { return g_lang == Lang_Ja ? strings_de[id] : strings[id][0]; }
+const char *tr_setting(int s) { return g_lang == Lang_Ja ? settings_de[s] : SETTING_LABELS[s][0]; }
+const char *tr_help(int item) {
+    if (item == Item_Lang) return "English / Deutsch";
+    if (item == Item_Update && g_lang != Lang_Ja) return "No updates through the app on Switch 2.";
+    return g_lang == Lang_Ja ? help_de[item] : help_texts[item][0];
+}
+#else
 const char *tr(TextId id) { return strings[id][g_lang]; }
 const char *tr_setting(int s) { return SETTING_LABELS[s][g_lang]; }
 const char *tr_help(int item) { return help_texts[item][g_lang]; }
+#endif
 
+#if defined(__SWITCH2__)
+#include "ui_console.inc"
+#else
 // --- SDL state -------------------------------------------------------------------
 
 static SDL_Window *g_win;
@@ -673,3 +779,4 @@ void ui_exit(void) {
     romfsExit();
 #endif
 }
+#endif  // !__SWITCH2__

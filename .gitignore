@@ -10,3 +10,9 @@ build/
 *.map
 *.lst
 *.ovl
+# Switch 2 builds
+sysmodule/build_switch2/
+overlay-switch2/build_switch2/
+app-switch2/build/
+*.nso
+*.ovl

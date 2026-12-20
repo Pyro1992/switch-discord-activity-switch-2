@@ -16,3 +16,10 @@
 
 // Where the app looks for updates (GitHub releases).
 #define GITHUB_REPO "saekaze/switch-discord-activity"
+
+// Switch 2 (Pyro1992's port): the console's name on the Discord status
+#if defined(__SWITCH2__)
+#define CONSOLE_NAME "Nintendo Switch 2"
+#else
+#define CONSOLE_NAME "Nintendo Switch"
+#endif

@@ -14,6 +14,34 @@
 #include <curl/curl.h>
 
 #include "config.h"
+
+#if defined(__SWITCH2__)
+// Switch 2 (Pyro1992's port, 2026-12-20): a kaiHEN plugin, sdmc:/kaihen/plugins/switch-discord-activity.nso, started
+// by HEN after startup, as sys-haze. kaiHEN gives the SM session and the FS root (pluginRuntimeInitializeWithService);
+// there is no __appInit then: the services are opened in main (discordServicesInit), and HEN's exit request (Stop /
+// Restart in Ultrahand) ends the loop cleanly.
+#include <kaihen/plugin.h>
+#define DISCORD_PLUGIN_NAME "switch-discord-activity"
+struct DiscordModuleHeader {
+    u32 name_zero;
+    u32 name_length;
+    char name[24];
+    char version_magic[4];
+    u32 version_length;
+    char version[sizeof(SWITCHRPC_VERSION)];
+};
+static_assert(sizeof(DISCORD_PLUGIN_NAME) <= 24);
+__attribute__((section(".nx-module-name"), used, aligned(4)))
+static const DiscordModuleHeader g_module_header = {
+    0, sizeof(DISCORD_PLUGIN_NAME) - 1, DISCORD_PLUGIN_NAME,
+    {'N', 'X', 'V', 'R'}, sizeof(SWITCHRPC_VERSION) - 1, SWITCHRPC_VERSION,
+};
+static Handle g_exitEvent = INVALID_HANDLE;
+// True once HEN asked the plugin to close.
+static bool exitRequested() {
+    return g_exitEvent != INVALID_HANDLE && R_SUCCEEDED(svcWaitSynchronizationSingle(g_exitEvent, 0));
+}
+#endif
 #include "discord.hpp"
 #include "logging.hpp"
 #include "utilities.hpp"
@@ -37,6 +65,14 @@ SslServiceType __nx_ssl_service_type = SslServiceType_System;
 u32 __nx_fs_num_sessions = 1;
 
 
+#if defined(__SWITCH2__)
+// libounce's heap: 4 MiB (curl, TLS buffers and json-c; the Switch 1 module's 512 KiB was tight already).
+size_t __nx_heap_size = 0x400000;
+void __appInit(void) {}
+void __appExit(void) {}
+#define __appInit discordServicesInit
+#define __appExit discordServicesExit
+#else
 // Newlib heap configuration function (makes malloc/free work).
 void __libnx_initheap(void)
 {
@@ -49,15 +85,19 @@ void __libnx_initheap(void)
     fake_heap_end   = inner_heap + sizeof(inner_heap);
 }
 
+#endif
+
 // Service initialization.
 void __appInit(void)
 {
     Result rc;
 
+#if !defined(__SWITCH2__)
     // Open a service manager session.
     rc = smInitialize();
     if (R_FAILED(rc))
         diagAbortWithResult(MAKERESULT(Module_Libnx, LibnxError_InitFail_SM));
+#endif
 
     // Retrieve the current version of Horizon OS.
     rc = setsysInitialize();
@@ -110,8 +150,10 @@ void __appInit(void)
 	apmInitialize();                                  // docked / handheld
 	psmInitialize();                                  // charger (battery saver)
 
+#if !defined(__SWITCH2__)
     // Close the service manager session.
     smExit();
+#endif
 }
 
 // Service deinitialization.
@@ -254,12 +296,18 @@ static void outOfMemory() {
     abort();
 }
 
+#if defined(__SWITCH2__)
+static int discordMain()
+#else
 int main(int argc, char* argv[])
+#endif
 {
     std::set_new_handler(outOfMemory);
     writeToLog("[SwitchRPC] Sysmodule v%s started successfully.", SWITCHRPC_VERSION);
     mkdir("sdmc:/config", 0777);
-    finishAppUpdate();
+#if !defined(__SWITCH2__)
+    finishAppUpdate();  // Switch 2: no updater (the published files are the Switch 1 module and app)
+#endif
     if (!isLoggedIn())
         writeToLog("[SwitchRPC] Not logged in yet - open the Switch Discord Activity app and log in.");
     if (!g_pdmReady)
@@ -324,7 +372,7 @@ int main(int argc, char* argv[])
         // "Game name" off: say *that* you play, not *what* (no icon / button either)
         bool anon = !cfg.gameName && (w.mode == Want_Play || w.mode == Want_Paused);
         if (anon) {
-            name = "Nintendo Switch";
+            name = CONSOLE_NAME;
             opts.icon = "";
             opts.eshopButton = false;
         }
@@ -357,7 +405,7 @@ int main(int argc, char* argv[])
         case Want_Screen:
             if (cfg.timer)
                 start = screenStartRaw;
-            state = "on Nintendo Switch" + dock;
+            state = "on " CONSOLE_NAME + dock;
             opts.state = state.c_str();
             opts.icon = "";           // no game, no game icon
             opts.eshopButton = false;
@@ -430,6 +478,9 @@ int main(int argc, char* argv[])
     }
 
     while (true) {
+#if defined(__SWITCH2__)
+        if (exitRequested()) break;
+#endif
         // just woke up: forget what's shown so the next poll re-posts it
         // (that replaces the "paused - sleep mode" session)
         if (g_wokeFromSleep) {
@@ -554,13 +605,23 @@ int main(int argc, char* argv[])
             // battery saver: the module does nothing at all while the console
             // sleeps (it may still be woken for background downloads) - no
             // polling, no SD writes - until the PSC thread reports the wake
+#if defined(__SWITCH2__)
+            s32 idx;
+            waitMulti(&idx, UINT64_MAX, waiterForUEvent(&g_pscWakeMain), waiterForHandle(g_exitEvent));
+#else
             waitSingle(waiterForUEvent(&g_pscWakeMain), UINT64_MAX);
+#endif
         } else {
             statusHeartbeat();
             // check every 2s so a game switch / HOME press shows up quickly;
             // battery saver on battery: every 5s
             u64 pollSec = cfg.batterySaver && onBattery() ? 5 : 2;
+#if defined(__SWITCH2__)
+            s32 idx;
+            waitMulti(&idx, pollSec * 1000ULL * 1000 * 1000, waiterForUEvent(&g_pscWakeMain), waiterForHandle(g_exitEvent));
+#else
             waitSingle(waiterForUEvent(&g_pscWakeMain), pollSec * 1000ULL * 1000 * 1000);
+#endif
         }
 
         // about to sleep or shut down, wifi still up - act now before we freeze,
@@ -604,3 +665,34 @@ int main(int argc, char* argv[])
 
     return 0;
 }
+
+#if defined(__SWITCH2__)
+namespace {
+// HEN opens a session only to list the plugin and to ask it to close: no commands.
+Result HandleCommand(u32, const void*, size_t, void*, size_t*, void*) {
+    return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+}
+}  // namespace
+
+int main(int argc, char* argv[])
+{
+    Handle ready = INVALID_HANDLE, control = INVALID_HANDLE;
+    Result rc = pluginRuntimeInitializeWithService(&ready, &control);
+    if (R_FAILED(rc)) return rc;
+    PluginService service = {};
+    rc = pluginServiceStart(&service, control, HandleCommand, nullptr);
+    if (R_SUCCEEDED(rc)) rc = pluginServiceAcceptExit(&service, &g_exitEvent);
+    if (R_FAILED(rc)) {
+        if (service.started) pluginServiceStop(&service);
+        pluginRuntimeExit();
+        return rc;
+    }
+    discordServicesInit();
+    svcSignalEvent(ready);  // the bootstrap waits 5 s for it: before the network, which may take long
+    const int result = discordMain();
+    discordServicesExit();
+    pluginServiceStop(&service);
+    pluginRuntimeExit();
+    return result;
+}
+#endif

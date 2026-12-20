@@ -99,10 +99,41 @@ static bool file_exists(const char *path) {
     return stat(path, &st) == 0 && st.st_size > 0;
 }
 
+#if defined(__SWITCH2__)
+// Switch 2 (Pyro1992's port): the module is the kaiHEN plugin switch-discord-activity; HEN starts it and knows its
+// state. There is no updater (the published files are the Switch 1 ones).
+#include <kaihen.h>
+#define PLUGIN_NAME "switch-discord-activity"
+static Service g_hen;
+static bool g_hen_open = false;
+
+static bool hen_open(void) {
+    if (g_hen_open) return true;
+    Service ro = {0};
+    if (R_SUCCEEDED(kaihenGetRoSession(&ro)) && R_SUCCEEDED(kaihenOpenHomebrewSession(&ro, &g_hen))) g_hen_open = true;
+    return g_hen_open;
+}
+
+static HenPluginName plugin_name(void) {
+    HenPluginName n;
+    memset(&n, 0, sizeof(n));
+    strncpy(n.name, PLUGIN_NAME, sizeof(n.name) - 1);
+    return n;
+}
+
+static bool sysmodule_running(void) {
+    if (!hen_open()) return false;
+    HenPluginName n = plugin_name();
+    HenPluginProcess p;
+    memset(&p, 0, sizeof(p));
+    return R_SUCCEEDED(henGetPluginProcess(&g_hen, &n, &p)) && p.state == HenPluginState_Running;
+}
+#else
 static bool sysmodule_running(void) {
     u64 pid = 0;
     return R_SUCCEEDED(pmdmntGetProcessId(&pid, SYSMODULE_ID));
 }
+#endif
 
 static bool get_ip(char *out, size_t size) {
     u32 ip = 0;
@@ -487,8 +518,14 @@ static void read_status(Diag *d) {
 static void diag_refresh(Diag *d, bool have_pm) {
     // separate checks: turning the module off in ovl-sysmodules removes only
     // the boot flag, and that used to read as "not installed"
+#if defined(__SWITCH2__)
+    d->on_sd = file_exists("sdmc:/kaihen/plugins/" PLUGIN_NAME "/" PLUGIN_NAME ".nso") ||
+               file_exists("sdmc:/kaihen/plugins/" PLUGIN_NAME ".nso");
+    d->at_boot = true;  // kaiHEN starts every plugin in kaihen/plugins
+#else
     d->on_sd = file_exists(MODULE_DIR "/exefs.nsp");
     d->at_boot = access(MODULE_DIR "/flags/boot2.flag", F_OK) == 0;
+#endif
     read_log(d);
     read_status(d);  // overrides the log-based guess when present
     d->running = (have_pm && sysmodule_running()) || d->status_fresh;
@@ -525,6 +562,22 @@ static void start_module(Diag *d) {
         snprintf(d->launch, sizeof(d->launch), "\x1b[32malready running, nothing to do\x1b[0m");
         return;
     }
+#if defined(__SWITCH2__)
+    HenPluginName n = plugin_name();
+    if (!hen_open() || R_FAILED(henRunPluginAction(&g_hen, &n, HenPluginAction_Start))) {
+        snprintf(d->launch, sizeof(d->launch), "\x1b[31mkaiHEN refused to start the plugin\x1b[0m");
+        return;
+    }
+    HenPluginActionStatus as;
+    memset(&as, 0, sizeof(as));
+    for (int i = 0; i < 100; i++) {
+        svcSleepThread(100000000ULL);
+        if (R_FAILED(henGetPluginActionStatus(&g_hen, &as)) || as.phase == HenPluginActionPhase_Finished) break;
+    }
+    snprintf(d->launch, sizeof(d->launch), sysmodule_running() ? "\x1b[32mstarted\x1b[0m"
+                                                               : "\x1b[33masked kaiHEN, not running yet\x1b[0m");
+    return;
+#endif
     if (R_FAILED(pmshellInitialize())) {
         snprintf(d->launch, sizeof(d->launch), "\x1b[31mcan't talk to pm:shell\x1b[0m");
         return;
@@ -552,7 +605,11 @@ static int diag_lines(const Diag *d, const char **out) {
     int n = 0;
 #define L(...) do { if (n < DIAG_LINES) { snprintf(diag_buf[n], sizeof(diag_buf[0]), __VA_ARGS__); out[n] = diag_buf[n]; n++; } } while (0)
     L("Switch Discord Activity v" SWITCHRPC_VERSION "   firmware %s   Atmosphere %s", d->fw, d->ams);
+    #if defined(__SWITCH2__)
+    L("%s Plugin on the SD card%s", mark(d->on_sd), d->on_sd ? "" : " - copy kaihen/plugins/ to the SD root");
+#else
     L("%s Module on the SD card%s", mark(d->on_sd), d->on_sd ? "" : " - copy atmosphere/ to the SD root");
+#endif
     if (d->on_sd && !d->at_boot)
         L("\x1b[33m[ -- ]\x1b[0m Not started at boot - turned off in ovl-sysmodules? Turn it on there");
     L("%s Module running%s", mark(d->running), d->running ? "" : " - press Y to start it");
@@ -599,7 +656,12 @@ static Lang console_lang(void) {
     u64 code = 0;
     SetLanguage l;
     if (R_SUCCEEDED(setInitialize())) {
+#if defined(__SWITCH2__)
+        // Switch 2: the second language is German (Lang_Ja stands for it, see ui.c)
+        bool ja = R_SUCCEEDED(setGetSystemLanguage(&code)) && R_SUCCEEDED(setMakeLanguage(code, &l)) && l == SetLanguage_DE;
+#else
         bool ja = R_SUCCEEDED(setGetSystemLanguage(&code)) && R_SUCCEEDED(setMakeLanguage(code, &l)) && l == SetLanguage_JA;
+#endif
         setExit();
         return ja ? Lang_Ja : Lang_En;
     }
@@ -824,7 +886,7 @@ static json_object *cache_load(const char *path) {
 #define LANES 6
 #define FREEIMAGE_KEY "6d207e02198a847aa98d0a2a901485a5"
 
-typedef enum { St_Idle, St_Check, St_Eshop, St_Tinfoil, St_WaitUpload, St_Catbox, St_Freeimage } Stage;
+typedef enum { St_Idle, St_Check, St_Eshop, St_Tinfoil, St_WaitUpload, St_Catbox, St_Freeimage, St_Nintendo } Stage;
 typedef enum { Save_Nothing, Save_Eshop, Save_Upload, Save_NoIcon } SaveTo;
 
 typedef struct {
@@ -838,6 +900,8 @@ typedef struct {
     curl_mime *mime;
     char *resp;
     char err[160];
+    int nin_try;         // Switch 2, St_Nintendo: 0 = the title's own ID, 1 = its Switch 1 counterpart
+    char old_upload[300];  // Switch 2: the title's earlier uploaded icon, kept if the store and tinfoil don't have it
 } Lane;
 
 typedef struct {
@@ -854,6 +918,96 @@ typedef struct {
 } Prep;
 
 #define UPLOADS 2
+
+#if defined(__SWITCH2__)
+// Switch 2 (Pyro1992's port): Nintendo's store pages, looked up through public DNS. Modded consoles usually block
+// Nintendo's servers in their own DNS (against bans); the store page is a plain public web page (no console
+// certificate or account goes with it), so only its two host names are looked up at 1.1.1.1 / 8.8.8.8 and handed to
+// curl (CURLOPT_RESOLVE). Everything else keeps the console's DNS.
+static bool dns_query_a(const char *server, const char *host, char *ip_out, size_t ip_n) {
+    unsigned char q[300], r[512];
+    size_t n = 0;
+    const u16 qid = (u16)(armGetSystemTick() & 0xffff);
+    q[n++] = qid >> 8; q[n++] = qid & 0xff;
+    q[n++] = 0x01; q[n++] = 0x00;                  // standard query, recursion desired
+    q[n++] = 0; q[n++] = 1;                        // one question
+    memset(q + n, 0, 6); n += 6;                   // no answers, authority or additional records
+    for (const char *h = host; *h;) {              // the name as labels
+        const char *dot = strchr(h, '.');
+        size_t len = dot ? (size_t)(dot - h) : strlen(h);
+        if (len == 0 || len > 63 || n + len + 6 > sizeof(q)) return false;
+        q[n++] = (unsigned char)len;
+        memcpy(q + n, h, len); n += len;
+        h += len + (dot ? 1 : 0);
+    }
+    q[n++] = 0;
+    q[n++] = 0; q[n++] = 1;                        // type A
+    q[n++] = 0; q[n++] = 1;                        // class IN
+
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return false;
+    struct sockaddr_in to;
+    memset(&to, 0, sizeof(to));
+    to.sin_family = AF_INET;
+    to.sin_port = htons(53);
+    inet_pton(AF_INET, server, &to.sin_addr);
+    bool ok = false;
+    if (sendto(fd, q, n, 0, (struct sockaddr *)&to, sizeof(to)) == (ssize_t)n) {
+        struct pollfd pf = { .fd = fd, .events = POLLIN };
+        if (poll(&pf, 1, 3000) > 0) {
+            ssize_t got = recv(fd, r, sizeof(r), 0);
+            if (got > 12 && r[0] == q[0] && r[1] == q[1] && (r[3] & 0x0f) == 0) {
+                int answers = (r[6] << 8) | r[7];
+                size_t at = n;  // the question comes back as sent
+                for (int a = 0; a < answers && at + 12 <= (size_t)got && !ok; a++) {
+                    if ((r[at] & 0xc0) == 0xc0) at += 2;               // a compressed name
+                    else { while (at < (size_t)got && r[at]) at += r[at] + 1; at++; }
+                    if (at + 10 > (size_t)got) break;
+                    int type = (r[at] << 8) | r[at + 1];
+                    int rdlen = (r[at + 8] << 8) | r[at + 9];
+                    at += 10;
+                    if (type == 1 && rdlen == 4 && at + 4 <= (size_t)got) {
+                        snprintf(ip_out, ip_n, "%u.%u.%u.%u", r[at], r[at + 1], r[at + 2], r[at + 3]);
+                        ok = true;
+                    }
+                    at += rdlen;
+                }
+            }
+        }
+    }
+    close(fd);
+    return ok;
+}
+
+static struct curl_slist *g_store_resolve = NULL;
+
+// The store's two host names through public DNS, once per "Prepare icons".
+static void store_resolve_prepare(void) {
+    static const char *const hosts[] = { "ec.nintendo.com", "www.nintendo.com" };
+    static const char *const servers[] = { "1.1.1.1", "8.8.8.8" };
+    curl_slist_free_all(g_store_resolve);
+    g_store_resolve = NULL;
+    FILE *lf = fopen("sdmc:/config/switchrpc-store-log.txt", "w");  // a new log for every run
+    for (size_t h = 0; h < 2; h++) {
+        char ip[20] = "";
+        for (size_t k = 0; k < 2 && !ip[0]; k++) dns_query_a(servers[k], hosts[h], ip, sizeof(ip));
+        if (lf) fprintf(lf, "public DNS: %s -> %s\n", hosts[h], ip[0] ? ip : "(no answer)");
+        if (!ip[0]) continue;
+        char entry[96];
+        snprintf(entry, sizeof(entry), "%s:443:%s", hosts[h], ip);
+        g_store_resolve = curl_slist_append(g_store_resolve, entry);
+    }
+    if (lf) fclose(lf);
+}
+#endif
+
+#if defined(__SWITCH2__)
+// Switch 2 (Pyro1992's port): a Switch 2 title (04...) looked up under the Switch 1 ID it shares the store and
+// tinfoil with (0100...): tinfoil answers 04... IDs with an error, but has the 0100... icon (Discord shows those).
+static u64 lookup_id(u64 id) {
+    return (id >> 56) == 0x04 ? (id & 0x00ffffffffffffffULL) | 0x0100000000000000ULL : id;
+}
+#endif
 
 static void lane_request(CURLM *m, Lane *l, Stage st) {
     l->st = st;
@@ -876,8 +1030,26 @@ static void lane_request(CURLM *m, Lane *l, Stage st) {
                  "https://searching.nintendo-europe.com/en/select?q=application_id_s%%3A%s&wt=json&fq=type%%3AGAME"
                  "&fl=application_id_s%%2Cimage_url_sq_s&rows=5", l->tid);
         break;
+#if defined(__SWITCH2__)
+    case St_Nintendo: {
+        // Nintendo's US store (the way SeedSwap finds its icons): ec.nintendo.com sends to the product page, whose
+        // embedded data has the square product image on assets.nintendo.com. Switch 2 titles (04...) are tried with
+        // their own ID, then with the Switch 1 ID they share the store with (0100...).
+        u64 id = l->id & ~0xfffULL;
+        if (l->nin_try && (id >> 56) == 0x04) id = (id & 0x00ffffffffffffffULL) | 0x0100000000000000ULL;
+        snprintf(url, sizeof(url), "https://ec.nintendo.com/apps/%016llx/US", (unsigned long long)id);
+        timeout = 20;
+        if (g_store_resolve) curl_easy_setopt(c, CURLOPT_RESOLVE, g_store_resolve);
+        curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
+        break;
+    }
+#endif
     case St_Tinfoil:
+#if defined(__SWITCH2__)
+        snprintf(url, sizeof(url), "https://tinfoil.media/ti/%016llX/512/512/", (unsigned long long)lookup_id(l->id));
+#else
         snprintf(url, sizeof(url), "https://tinfoil.media/ti/%016llX/512/512/", (unsigned long long)l->id);
+#endif
         curl_easy_setopt(c, CURLOPT_RANGE, "0-1023");  // some servers refuse HEAD
         break;
     default: {  // St_Catbox / St_Freeimage
@@ -904,7 +1076,13 @@ static void lane_request(CURLM *m, Lane *l, Stage st) {
     }
     }
     curl_easy_setopt(c, CURLOPT_URL, url);
+#if defined(__SWITCH2__)
+    curl_easy_setopt(c, CURLOPT_USERAGENT, st == St_Nintendo ? "Mozilla/5.0 (Nintendo Switch; WifiWebAuthApplet) "
+                                                               "AppleWebKit/606.4 (KHTML, like Gecko) NF/6.0.1.15.4 "
+                                                               "NintendoBrowser/5.1.0.20393" : "SwitchRPC/1.0");
+#else
     curl_easy_setopt(c, CURLOPT_USERAGENT, "SwitchRPC/1.0");
+#endif
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
@@ -972,6 +1150,12 @@ static void start_upload(CURLM *m, Prep *p, Lane *l, Stage st) {
 }
 
 static void lane_after_tinfoil(CURLM *m, Prep *p, Lane *l) {
+#if defined(__SWITCH2__)
+    if (l->old_upload[0]) {  // uploaded before: that link again, no new upload
+        lane_finish(m, p, l, Save_Upload, l->old_upload, "\x1b[2m", "not in the store or on tinfoil: kept its uploaded icon");
+        return;
+    }
+#endif
     if (l->icon) {
         if (p->uploading < UPLOADS) start_upload(m, p, l, St_Catbox);
         else l->st = St_WaitUpload;  // started by the main loop when a slot frees up
@@ -979,6 +1163,36 @@ static void lane_after_tinfoil(CURLM *m, Prep *p, Lane *l) {
         lane_finish(m, p, l, Save_NoIcon, NULL, "\x1b[2m", "has no icon of its own");
     }
 }
+
+#if defined(__SWITCH2__)
+// The square product image of title `id` in a nintendo.com store page. The page lists related products too: the
+// title's product (its "applicationId") comes first, then its productImage({"shape":"square"}) with a "url" on
+// assets.nintendo.com. The Cloudinary format step is made JPEG so Discord's image proxy takes it.
+static bool nintendo_store_icon(const char *html, u64 id, char *out, size_t outn) {
+    if (!html) return false;
+    char key[48];
+    snprintf(key, sizeof(key), "applicationId\":\"%016llx", (unsigned long long)(id & ~0xfffULL));
+    const char *p = strstr(html, key);
+    if (!p) return false;
+    p = strstr(p, "shape\\\":\\\"square");
+    if (!p) return false;
+    const char *u = strstr(p, "\"url\":\"");
+    if (!u || u - p > 200) return false;  // the url of this image, not of a later one
+    u += strlen("\"url\":\"");
+    if (strncmp(u, "https://assets.nintendo.com/image/", 34)) return false;
+    const char *q = strchr(u, '"');
+    if (!q) return false;
+    size_t n = (size_t)(q - u);
+    char url[600];
+    if (n < 40 || n >= sizeof(url) || n + 8 >= outn) return false;
+    memcpy(url, u, n);
+    url[n] = '\0';
+    char *fa = strstr(url, "/f_auto/");
+    if (fa) snprintf(out, outn, "%.*s/f_jpg/%s", (int)(fa - url), url, fa + strlen("/f_auto/"));
+    else snprintf(out, outn, "%s", url);
+    return true;
+}
+#endif
 
 // one request finished: decide the next step for that title
 static void lane_done(CURLM *m, Prep *p, Lane *l, CURLcode rc) {
@@ -1034,6 +1248,41 @@ static void lane_done(CURLM *m, Prep *p, Lane *l, CURLcode rc) {
         }
         return;
     }
+#if defined(__SWITCH2__)
+    case St_Nintendo: {
+        {   // Switch 2 diagnostics: every store answer, to sdmc:/config/switchrpc-store-log.txt
+            FILE *lf = fopen("sdmc:/config/switchrpc-store-log.txt", "a");
+            if (lf) {
+                fprintf(lf, "%016llx try %d: curl %d (%s), http %ld, %zu bytes, type %s\n", (unsigned long long)l->id,
+                        l->nin_try, (int)rc, curl_easy_strerror(rc), code, l->resp ? strlen(l->resp) : (size_t)0,
+                        type ? type : "-");
+                if (l->resp && code != 200) fprintf(lf, "   %.200s\n", l->resp);
+                fclose(lf);
+            }
+        }
+        char found[600] = "";
+        if (rc == CURLE_OK && code >= 200 && code < 300 && nintendo_store_icon(l->resp, l->nin_try && (l->id >> 56) == 0x04
+                                                ? ((l->id & 0x00ffffffffffffffULL) | 0x0100000000000000ULL) : l->id,
+                                                found, sizeof(found))) {
+            j->found++;
+            lane_finish(m, p, l, Save_Eshop, found, "\x1b[32m", "Nintendo store icon");
+            return;
+        }
+        if (!p->last_pass && (rc != CURLE_OK || code == 429 || code >= 500)) {
+            // the store didn't answer (busy, too many requests): again at the end, slower - not a reason to upload
+            lane_retry(m, p, l, "Nintendo store didn't answer");
+            return;
+        }
+        if (!l->nin_try && (l->id >> 56) == 0x04) {  // a Switch 2 title: its Switch 1 ID next
+            l->nin_try = 1;
+            lane_request(m, l, St_Nintendo);
+            return;
+        }
+        // not in the US store: tinfoil (with the Switch 1 ID), then the title's own icon
+        lane_request(m, l, St_Tinfoil);
+        return;
+    }
+#endif
     case St_Tinfoil: {
         bool known = rc == CURLE_OK && (code == 200 || code == 206) && image;
         // tinfoil has every official title: "not there" means homebrew / forwarder
@@ -1041,7 +1290,11 @@ static void lane_done(CURLM *m, Prep *p, Lane *l, CURLcode rc) {
         if (known || unknown) p->tinfoil_oks++;
         if (known) {
             char tf[80];
+#if defined(__SWITCH2__)
+            snprintf(tf, sizeof(tf), "https://tinfoil.media/ti/%016llX/512/512/", (unsigned long long)lookup_id(l->id));
+#else
             snprintf(tf, sizeof(tf), "https://tinfoil.media/ti/%016llX/512/512/", (unsigned long long)l->id);
+#endif
             j->found++;
             lane_finish(m, p, l, Save_Eshop, tf, "\x1b[32m", "tinfoil icon");
             return;
@@ -1051,6 +1304,12 @@ static void lane_done(CURLM *m, Prep *p, Lane *l, CURLcode rc) {
             p->tinfoil_down = true;
             job_line(j, "\x1b[33m", "tinfoil doesn't answer here - using the titles' own icons.");
         }
+#if defined(__SWITCH2__)
+        // Switch 2: tinfoil doesn't have it either (or didn't answer): the title's own icon, uploaded; never tinfoil
+        // again next time.
+        lane_after_tinfoil(m, p, l);
+        return;
+#endif
         if (unknown || p->tinfoil_down)
             lane_after_tinfoil(m, p, l);
         else
@@ -1109,9 +1368,15 @@ static bool lane_start(CURLM *m, Prep *p, Lane *l, u64 id, NsApplicationControlD
     bool check = false;
     if (!from_scratch) {
         if (json_object_object_get_ex(p->uploads, l->tid, &tmp)) {
+#if defined(__SWITCH2__)
+            // Switch 2: Discord doesn't show uploaded (catbox) icons: look in the store and on tinfoil again, and keep
+            // the upload only if neither has the title
+            snprintf(l->old_upload, sizeof(l->old_upload), "%s", json_object_get_string(tmp));
+#else
             // uploaded before: only make sure the link still works
             snprintf(l->saved, sizeof(l->saved), "%s", json_object_get_string(tmp));
             check = true;
+#endif
         } else if (json_object_object_get_ex(p->eshop, l->tid, &tmp) ||
                    json_object_object_get_ex(p->checked, l->tid, &tmp)) {
             j->skipped++;
@@ -1132,6 +1397,15 @@ static bool lane_start(CURLM *m, Prep *p, Lane *l, u64 id, NsApplicationControlD
             if (l->icon) memcpy(l->icon, ctrl->icon, l->icon_len);
         }
     }
+#if defined(__SWITCH2__)
+    // Switch 2 (Pyro1992's port, Kevin: the store first, most games played are Switch 2 ones): Nintendo's US store,
+    // then tinfoil with the Switch 1 ID of a 04... title, then the title's own icon uploaded.
+    if (!check) {
+        l->nin_try = 0;
+        lane_request(m, l, St_Nintendo);
+        return true;
+    }
+#endif
     lane_request(m, l, check ? St_Check : p->eshop_down ? St_Tinfoil : St_Eshop);
     return true;
 }
@@ -1172,6 +1446,9 @@ static void prepare_icons(IconJob *j, PadState *pad, bool from_scratch) {
         p.checked = cache_load(CHECKED_CACHE);
     }
     NsApplicationControlData *ctrl = malloc(sizeof(*ctrl));
+#if defined(__SWITCH2__)
+    store_resolve_prepare();
+#endif
     CURLM *m = curl_multi_init();
     static Lane lanes[LANES];
     memset(lanes, 0, sizeof(lanes));
@@ -1318,7 +1595,9 @@ int main(int argc, char **argv) {
     socketInitializeDefault();
     curl_global_init(CURL_GLOBAL_DEFAULT);
     if (argc > 0) update_set_nro_path(argv[0]);
+#if !defined(__SWITCH2__)
     update_check_async();  // tells the menu if there's a newer release
+#endif
     bool have_nifm = R_SUCCEEDED(nifmInitialize(NifmServiceType_User));
     bool have_pm   = R_SUCCEEDED(pmdmntInitialize());
     timeInitialize();
@@ -1412,9 +1691,11 @@ int main(int argc, char **argv) {
                 } else if (sel == Item_Diag) {
                     screen = Screen_Diag;
                 } else if (sel == Item_Update) {
+#if !defined(__SWITCH2__)
                     screen = Screen_Update;
                     memset(&update_job, 0, sizeof(update_job));
                     update_install(update_line, &update_job);
+#endif
                 }
                 frame = 0;  // refresh the state right away
             }

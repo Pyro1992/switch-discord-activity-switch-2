@@ -4,6 +4,9 @@
 #include <set>
 #include <fstream>
 #include <switch.h>
+#if defined(__SWITCH2__)
+#include <kaihen/plugin.h>
+#endif
 #include <json-c/json.h>
 #include <curl/curl.h>
 #include "utilities.hpp"
@@ -518,7 +521,14 @@ IconKind resolveIconUrl(u64 titleId, std::string& out_url, bool cacheOnly) {
         kind = Icon_Official;
     } else {
         char tinfoil[64];
+#if defined(__SWITCH2__)
+        // Switch 2 (Pyro1992's port): a Switch 2 title (04...) under its Switch 1 ID (0100...): tinfoil answers 04...
+        // with an error but has the 0100... icon
+        const u64 lookupId = (titleId >> 56) == 0x04 ? (titleId & 0x00ffffffffffffffULL) | 0x0100000000000000ULL : titleId;
+        snprintf(tinfoil, sizeof(tinfoil), "https://tinfoil.media/ti/%016llX/512/512/", (unsigned long long)lookupId);
+#else
         snprintf(tinfoil, sizeof(tinfoil), "https://tinfoil.media/ti/%016llX/512/512/", (unsigned long long)titleId);
+#endif
         bool tinfoilDown = tinfoilFails >= 2 && tinfoilOks == 0;
         int t = tinfoilDown ? 0 : tinfoilKnows(tinfoil);
         if (t >= 0) tinfoilOks += !tinfoilDown;
@@ -812,6 +822,34 @@ static u64 applicationIdOf(u64 programId) {
     return app;
 }
 
+#if defined(__SWITCH2__)
+// Switch 2 (Pyro1992's port): HEN reports the running application to every plugin (its control session,
+// HEN_PLUGIN_CONTROL_APPLICATION): that comes first, as pm:dmnt doesn't find the game here. pm:dmnt stays the
+// fallback. Every change is logged once.
+Result get_app_tid(AppInfo *info) {
+	static u64 lastHen = ~0ULL;
+	static Result lastPmRc = ~0U;
+	const u64 hen = pluginRunningApplication();
+	u64 pid = 0, program = 0;
+	Result rc = pmdmntGetApplicationProcessId(&pid);
+	if (R_SUCCEEDED(rc)) rc = pmdmntGetProgramId(&program, pid);
+	if (hen != lastHen || rc != lastPmRc) {
+		writeToLog("[SwitchRPC] Running application: kaiHEN %016llX, pm:dmnt %016llX (0x%X)",
+		           (unsigned long long)hen, (unsigned long long)program, rc);
+		lastHen = hen;
+		lastPmRc = rc;
+	}
+	if (hen) {
+		info->pid = R_SUCCEEDED(rc) ? pid : 0;
+		info->tid = applicationIdOf(hen);
+		return 0;
+	}
+	if (R_FAILED(rc)) return rc;
+	info->pid = pid;
+	info->tid = applicationIdOf(program);
+	return 0;
+}
+#else
 Result get_app_tid(AppInfo *info) {
 	Result rc = pmdmntGetApplicationProcessId(&info->pid);
 	if (R_FAILED(rc)) return rc;
@@ -821,6 +859,7 @@ Result get_app_tid(AppInfo *info) {
 	info->tid = applicationIdOf(program);
 	return 0;
 }
+#endif
 
 // The console's language as a NACP language slot (-1 if unknown).
 static int consoleLanguageSlot() {

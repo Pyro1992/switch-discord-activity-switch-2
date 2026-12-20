@@ -5,7 +5,13 @@
 // module re-reads it every poll, so changes apply within a couple of seconds.
 // Logging in, icons and updates stay in the app (they need the full screen).
 #define TESLA_INIT_IMPL
+#if defined(__SWITCH2__)
+#include <ultra.hpp>   // Switch 2 (Pyro1992's port): libultrahand, running in Ultrahand's nx-ovlloader
+#endif
 #include <tesla.hpp>
+#if defined(__SWITCH2__)
+#include <kaihen.h>
+#endif
 
 #include <cstdio>
 #include <cstring>
@@ -19,23 +25,32 @@
 
 namespace {
 
-int g_lang = 0;  // 0 = English, 1 = Japanese
+int g_lang = 0;  // 0 = English, 1 = Japanese, 2 = German (overlay only, never saved)
 
-enum Text { T_On, T_Off, T_WhatToShow, T_LoggedIn, T_NotLoggedIn, T_Running, T_NotRunning, T_Live, T_AppHint, T_Count };
+enum Text { T_On, T_Off, T_WhatToShow, T_LoggedIn, T_NotLoggedIn, T_Running, T_NotRunning, T_Live, T_AppHint, T_Restart, T_Count };
 
-const char *const TEXTS[T_Count][2] = {
-    { "On", "オン" },
-    { "Off", "オフ" },
-    { "What to show", "表示する項目" },
-    { "Discord: %s", "Discord: %s" },
-    { "Not logged in - log in from the app", "未ログイン - アプリでログインしてください" },
-    { "Module running", "モジュール動作中" },
-    { "Module not running", "モジュール停止中" },
-    { "Live: %s", "表示中: %s" },
-    { "Log in, icons and updates: in the app", "ログイン・アイコン・アップデートはアプリで" },
+const char *const TEXTS[T_Count][3] = {
+    { "On", "オン", "An" },
+    { "Off", "オフ", "Aus" },
+    { "What to show", "表示する項目", "Was angezeigt wird" },
+    { "Discord: %s", "Discord: %s", "Discord: %s" },
+    { "Not logged in - log in from the app", "未ログイン - アプリでログインしてください", "Nicht angemeldet - in der App anmelden" },
+    { "Module running", "モジュール動作中", "Modul läuft" },
+    { "Module not running", "モジュール停止中", "Modul läuft nicht" },
+    { "Live: %s", "表示中: %s", "Live: %s" },
+    { "Log in, icons and updates: in the app", "ログイン・アイコン・アップデートはアプリで", "Anmelden und Icons: in der App" },
+    { "Restart module", "モジュール再起動", "Modul neu starten" },
 };
 
 const char *tr(Text t) { return TEXTS[t][g_lang]; }
+
+// German labels, same order as SettingId (settings.h keeps English / Japanese for the app)
+const char *const SETTING_LABELS_DE[Set_Count] = {
+    "Discord-Status", "Pausiert im Hintergrund", "HOME / eShop / Album", "Gespielte Zeit", "Spiel-Icon",
+    "Spielname", "TV / Handheld", "Gesamte Spielzeit", "Zeit während Pause", "eShop-Button",
+    "\"(homebrew)\"-Hinweis", "Akku sparen",
+};
+const char *settingLabel(int i) { return g_lang == 2 ? SETTING_LABELS_DE[i] : settingLabel(i); }
 
 void readLine(const char *path, char *out, size_t size, int skip = 0) {
     out[0] = '\0';
@@ -47,10 +62,61 @@ void readLine(const char *path, char *out, size_t size, int skip = 0) {
     out[strcspn(out, "\r\n")] = '\0';
 }
 
+#if defined(__SWITCH2__)
+// Switch 2: the module is the kaiHEN plugin switch-discord-activity; HEN knows whether it runs.
+constexpr const char *kPlugin = "switch-discord-activity";
+Service g_hen;
+bool g_henOpen = false;
+
+bool henOpen() {
+    if (g_henOpen) return true;
+    Service ro{};
+    if (R_SUCCEEDED(kaihenGetRoSession(&ro)) && R_SUCCEEDED(kaihenOpenHomebrewSession(&ro, &g_hen))) g_henOpen = true;
+    return g_henOpen;
+}
+
+HenPluginName pluginName() {
+    HenPluginName n{};
+    std::strncpy(n.name, kPlugin, sizeof(n.name) - 1);
+    return n;
+}
+
+bool moduleRunning() {
+    if (!henOpen()) return false;
+    const HenPluginName n = pluginName();
+    HenPluginProcess p{};
+    return R_SUCCEEDED(henGetPluginProcess(&g_hen, &n, &p)) && p.state == HenPluginState_Running;
+}
+
+// What the last restart did, shown under the button.
+char g_restartNote[96] = "";
+
+// Restart (or start) the plugin, waiting up to 10 s for HEN to finish. HEN holds plugin actions back while a game
+// runs: then it says so instead of looking as if nothing happened.
+void restartModule() {
+    if (!henOpen()) { std::snprintf(g_restartNote, sizeof(g_restartNote), "kaiHEN not reachable"); return; }
+    const HenPluginName n = pluginName();
+    const HenPluginAction a = moduleRunning() ? HenPluginAction_Restart : HenPluginAction_Start;
+    const Result rc = henRunPluginAction(&g_hen, &n, a);
+    if (R_FAILED(rc)) { std::snprintf(g_restartNote, sizeof(g_restartNote), "refused (0x%X)", rc); return; }
+    HenPluginActionStatus st{};
+    for (int i = 0; i < 100; i++) {
+        svcSleepThread(100'000'000);
+        if (R_FAILED(henGetPluginActionStatus(&g_hen, &st)) || st.phase == HenPluginActionPhase_Finished) break;
+    }
+    if (st.phase == HenPluginActionPhase_Waiting)
+        std::snprintf(g_restartNote, sizeof(g_restartNote), g_lang == 2 ? "wartet: erst das Spiel schliessen" : "waiting: close the game first");
+    else if (st.phase == HenPluginActionPhase_Finished && R_SUCCEEDED(st.result))
+        std::snprintf(g_restartNote, sizeof(g_restartNote), g_lang == 2 ? "neu gestartet" : "restarted");
+    else
+        std::snprintf(g_restartNote, sizeof(g_restartNote), "%s (0x%X)", g_lang == 2 ? "fehlgeschlagen" : "failed", st.result);
+}
+#else
 bool moduleRunning() {
     u64 pid = 0;
     return R_SUCCEEDED(pmdmntGetProcessId(&pid, SYSMODULE_TID));
 }
+#endif
 
 // the three lines at the top: account, module, what Discord shows now
 struct State {
@@ -95,12 +161,23 @@ public:
         for (int i = 0; i < Set_Count; i++) {
             if (i == Set_Paused)
                 list->addItem(new tsl::elm::CategoryHeader(tr(T_WhatToShow)));
-            auto item = new tsl::elm::ToggleListItem(SETTING_LABELS[i][g_lang], m_set[i], tr(T_On), tr(T_Off));
+            auto item = new tsl::elm::ToggleListItem(settingLabel(i), m_set[i], tr(T_On), tr(T_Off));
             item->setStateChangedListener([this, i](bool on) { save(i, on); });
             m_items[i] = item;
             list->addItem(item);
         }
 
+#if defined(__SWITCH2__)
+        auto restart = new tsl::elm::ListItem(tr(T_Restart));
+        restart->setClickListener([restart](u64 keys) {
+            if (!(keys & KEY_A)) return false;
+            restartModule();
+            restart->setValue(g_restartNote);
+            g_state.refresh();
+            return true;
+        });
+        list->addItem(restart);
+#endif
         list->addItem(new tsl::elm::CustomDrawer([](tsl::gfx::Renderer *r, s32 x, s32 y, s32 w, s32 h) {
             r->drawString(tr(T_AppHint), false, x + 3, y + 30, 15, r->a(tsl::style::color::ColorDescription));
         }), 45);
@@ -150,14 +227,24 @@ public:
             u64 code = 0;
             SetLanguage l;
             if (R_SUCCEEDED(setGetSystemLanguage(&code)) && R_SUCCEEDED(setMakeLanguage(code, &l)))
-                lang = l == SetLanguage_JA ? 1 : 0;
+                lang = l == SetLanguage_JA ? 1 : l == SetLanguage_DE ? 2 : 0;
             setExit();
         }
-        g_lang = lang == 1 ? 1 : 0;
+#if defined(__SWITCH2__)
+        g_lang = lang == 1 || lang == 2 ? 2 : 0;  // Switch 2: the app's second language (1) is German
+#else
+        g_lang = lang == 1 ? 1 : lang == 2 ? 2 : 0;
+#endif
         g_state.refresh();
     }
 
-    void exitServices() override { fsdevUnmountAll(); }
+    void exitServices() override {
+#if defined(__SWITCH2__)
+        if (g_henOpen) serviceClose(&g_hen);
+        g_henOpen = false;
+#endif
+        fsdevUnmountAll();
+    }
 
     std::unique_ptr<tsl::Gui> loadInitialGui() override { return initially<MainGui>(); }
 };

@@ -1,5 +1,8 @@
 # Switch Discord Activity
 
+> **Switch 2 (kaiHEN):** this fork by [Pyro1992](https://github.com/Pyro1992) adds a Switch 2 port – see [README_SWITCH2.md](README_SWITCH2.md) and the [releases](../../releases).
+
+
 Discord Rich Presence for a modded Nintendo Switch, **with no PC**. The console sets your Discord status by itself: log in once with your phone, and from then on Discord shows what you play.
 
 ![Discord status from a Switch](docs/discord-status.png)

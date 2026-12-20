@@ -1,0 +1,4 @@
+[submodule "overlay-switch2/lib/libultrahand"]
+	path = overlay-switch2/lib/libultrahand
+	url = https://github.com/ppkantorski/libultrahand.git
+	branch = nx2-develop
