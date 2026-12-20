@@ -4,6 +4,16 @@ Port by [Pyro1992](https://github.com/Pyro1992) of [saekaze/switch-discord-activ
 
 *Deutsch weiter unten.*
 
+<p align="center">
+  <img src="docs/switch2/discord-status.png" alt="Discord status: Mario Kart World on Nintendo Switch 2" width="420"><br>
+  <em>Your Discord status, with the game's icon from Nintendo's store</em>
+</p>
+
+<p align="center">
+  <img src="docs/switch2/overlay.jpg" alt="The overlay in Ultrahand on Switch 2 (German)" width="300"><br>
+  <em>The overlay in Ultrahand for Switch 2 (experimental), here in German</em>
+</p>
+
 ## What's in it
 
 | Part | File on the SD card | What it does |
