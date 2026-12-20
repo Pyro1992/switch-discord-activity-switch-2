@@ -10,7 +10,7 @@ Port by [Pyro1992](https://github.com/Pyro1992) of [saekaze/switch-discord-activ
 |---|---|---|
 | Plugin | `kaihen/plugins/switch-discord-activity/switch-discord-activity.nso` | Runs in the background as a kaiHEN plugin and sets your Discord status |
 | App | `switch/switch-discord-activity/switch-discord-activity.nro` | Log in once (QR code), settings, *Prepare icons*, diagnostics. English / German |
-| Overlay | `switch/.overlays/switch-discord-activity.ovl` | Every setting in-game, plus *Restart module*. **Needs Ultrahand for Switch 2** (see below) |
+| Overlay (**experimental**) | `switch/.overlays/switch-discord-activity.ovl` | Every setting in-game, plus *Restart module*. **Needs Ultrahand for Switch 2, not officially released yet** (see below) |
 
 ## Install
 
@@ -20,7 +20,7 @@ Port by [Pyro1992](https://github.com/Pyro1992) of [saekaze/switch-discord-activ
 4. *Prepare icons* → **[Y] From scratch** once.
 5. Start a game. In Discord: *Settings → Activity Privacy → share your activity*.
 
-## The overlay needs Ultrahand
+## The overlay is experimental: it needs Ultrahand
 
 The overlay is built with [ppkantorski's libultrahand](https://github.com/ppkantorski/libultrahand) (`nx2-develop`) and runs in **Ultrahand for Switch 2**. At the time of this release there is **no official Ultrahand release for Switch 2**: you have to build Ultrahand / nx-ovlloader for Switch 2 yourself to use the overlay. The plugin and the app work without it.
 
@@ -68,6 +68,6 @@ Port von [saekaze/switch-discord-activity](https://github.com/saekaze/switch-dis
 
 **Installieren:** `kaihen` und `switch` aus dem Release-Zip ins SD-Hauptverzeichnis kopieren, Konsole neu starten und kaiHEN starten. Danach die App **Discord Activity** im hbmenu öffnen → *Mit Discord anmelden* → QR-Code mit dem Handy scannen (gleiches WLAN) → in Discord *Autorisieren*. Einmal *Icons vorbereiten* → **[Y] Von vorn**. In Discord unter *Einstellungen → Aktivitäts-Privatsphäre* das Teilen der Aktivität einschalten.
 
-**Overlay:** braucht **Ultrahand für die Switch 2**. Das gibt es zum Zeitpunkt dieses Releases noch nicht offiziell, man muss es selbst bauen (ppkantorskis `nx2-develop`). Plugin und App laufen auch ohne Overlay.
+**Overlay (experimentell):** braucht **Ultrahand für die Switch 2**. Das gibt es zum Zeitpunkt dieses Releases noch nicht offiziell, man muss es selbst bauen (ppkantorskis `nx2-develop`). Plugin und App laufen auch ohne Overlay.
 
 **Getestet** auf der Switch 2 mit kaiHEN aus ppkantorskis Stand (Dezember 2026).
