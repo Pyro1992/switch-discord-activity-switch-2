@@ -1,6 +1,12 @@
 # Switch Discord Activity
 
 > **Switch 2 (kaiHEN):** this fork by [Pyro1992](https://github.com/Pyro1992) adds a Switch 2 port – see [README_SWITCH2.md](README_SWITCH2.md) and the [releases](../../releases).
+>
+> <img src="docs/switch2/discord-status.png" alt="Discord status: Mario Kart World on Nintendo Switch 2" width="420">
+> &nbsp;
+> <img src="docs/switch2/overlay.jpg" alt="The overlay in Ultrahand on Switch 2 (German)" height="300">
+>
+> *Left: the status on Discord from a Switch 2. Right: the overlay in Ultrahand for Switch 2 (experimental: Ultrahand for Switch 2 is not officially released yet).*
 
 
 Discord Rich Presence for a modded Nintendo Switch, **with no PC**. The console sets your Discord status by itself: log in once with your phone, and from then on Discord shows what you play.
