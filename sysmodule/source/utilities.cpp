@@ -563,8 +563,53 @@ IconKind resolveIconUrl(u64 titleId, std::string& out_url, bool cacheOnly) {
 
 bool g_pdmReady = false;
 
+namespace {
+
+/// pdm:qry for one query. Switch 1: the session the module opened at start (its
+/// service manager session is closed by then). Switch 2: opened here and closed
+/// again right after, since System Settings aborts (2021-0003, out of sessions)
+/// when it can't open the service itself.
+struct PdmSession {
+    bool ok;
+#if defined(__SWITCH2__)
+    PdmSession() : ok(g_pdmReady && R_SUCCEEDED(pdmqryInitialize())) {}
+    ~PdmSession() { close(); }
+    void close() {
+        if (ok) pdmqryExit();
+        ok = false;
+    }
+#else
+    PdmSession() : ok(g_pdmReady) {}
+    void close() {}
+#endif
+    PdmSession(const PdmSession&) = delete;
+    PdmSession& operator=(const PdmSession&) = delete;
+};
+
+}  // namespace
+
+static Screen readForegroundScreen(u64 appTid, bool& busy);
+
 Screen getForegroundScreen(u64 appTid) {
+    static u64 lastTid = 0;
+    static Screen last = Screen_Game;
     if (!g_pdmReady) return Screen_Game;
+
+    bool busy = false;
+    const Screen now = readForegroundScreen(appTid, busy);
+    // no session free right now: nothing is known to have changed
+    if (busy) return appTid == lastTid ? last : Screen_Game;
+    lastTid = appTid;
+    last = now;
+    return now;
+}
+
+static Screen readForegroundScreen(u64 appTid, bool& busy) {
+    PdmSession pdm;
+    if (!pdm.ok) {
+        busy = true;
+        return Screen_Game;
+    }
 
     s32 total = 0, first = 0, last = 0;
     if (R_FAILED(pdmqryGetAvailablePlayEventRange(&total, &first, &last)) || total <= 0)
@@ -577,6 +622,7 @@ Screen getForegroundScreen(u64 appTid) {
     s32 count = 0;
     if (R_FAILED(pdmqryQueryPlayEvent(from, events, 64, &count)) || count <= 0)
         return Screen_Game;
+    pdm.close();
 
     // replay focus changes: a stack of applets that currently have focus
     struct Focus { u8 applet; u64 program; };
@@ -695,6 +741,8 @@ bool isDocked() {
 
 u64 totalPlaytimeMinutes(u64 titleId) {
     if (!g_pdmReady || titleId == 0 || titleId == HOMEBREW_TID) return 0;
+    PdmSession pdm;
+    if (!pdm.ok) return 0;
     PdmPlayStatistics stats;
     if (R_FAILED(pdmqryQueryPlayStatisticsByApplicationId(titleId, false, &stats))) return 0;
     return stats.playtime / 1000000000ULL / 60;

@@ -146,6 +146,11 @@ void __appInit(void)
 	setInitialize();
 	pscmInitialize();
 	g_pdmReady = R_SUCCEEDED(pdmqryInitialize());  // focus detection (HOME / eShop / ...)
+#if defined(__SWITCH2__)
+	// Only checked here, then opened for each query (PdmSession, utilities.cpp):
+	// pdm:qry has few sessions, and System Settings aborts when it gets none.
+	if (g_pdmReady) pdmqryExit();
+#endif
 	g_ldrReady = R_SUCCEEDED(ldrDmntInitialize());  // album vs hbmenu
 	apmInitialize();                                  // docked / handheld
 	psmInitialize();                                  // charger (battery saver)
@@ -168,7 +173,9 @@ void __appExit(void)
         pscPmModuleClose(&g_pscModule);
     }
     pscmExit();
+#if !defined(__SWITCH2__)
     if (g_pdmReady) pdmqryExit();
+#endif
     if (g_ldrReady) ldrDmntExit();
     apmExit();
     psmExit();
@@ -312,6 +319,9 @@ int main(int argc, char* argv[])
         writeToLog("[SwitchRPC] Not logged in yet - open the Switch Discord Activity app and log in.");
     if (!g_pdmReady)
         writeToLog("[SwitchRPC] pdm:qry unavailable - can't tell HOME menu from the game, always showing the game.");
+#if defined(__SWITCH2__)
+    writeToLog("[SwitchRPC] pdm:qry is opened per query only (%s).", g_pdmReady ? "available" : "unavailable");
+#endif
     writeStatus("idle", "Module started, waiting for a game");
 
     Settings cfg = loadSettings();
